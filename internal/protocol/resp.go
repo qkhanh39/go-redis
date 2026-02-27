@@ -35,6 +35,16 @@ func (v Value) Encode() []byte {
 		return []byte("$-1\r\n")
 	case IntegerType:
 		return []byte(fmt.Sprintf(":%d\r\n", v.Int))
+	case ArrayType:
+		if v.Array == nil {
+			return []byte("*0\r\n")
+		}
+
+		result := fmt.Sprintf("*%d\r\n", len(v.Array))
+		for _, elem := range v.Array {
+			result += string(elem.Encode())
+		}
+		return []byte(result)
 	default:
 		return []byte("-ERR unknown type\r\n")
 	}

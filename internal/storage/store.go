@@ -61,3 +61,36 @@ func (s *Store) RPush(key string, values ...string) int {
 
 	return len(entry.List)
 }
+
+func (s *Store) LRange(key string, start, stop int) ([]string, error) {
+	entry, ok := s.data[key]
+	if !ok {
+		return []string{}, nil
+	}
+
+	if !entry.ExpireAt.IsZero() && time.Now().After(entry.ExpireAt) {
+		delete(s.data, key)
+		return []string{}, nil
+	}
+
+	if entry.Type != ListType {
+		return nil, ErrWrongType
+	}
+
+	list := entry.List
+	length := len(list)
+
+	if start >= length {
+		return []string{}, nil
+	}
+
+	if stop >= length {
+		stop = length - 1
+	}
+
+	if start > stop {
+		return []string{}, nil
+	}
+
+	return list[start : stop+1], nil
+}
