@@ -38,6 +38,8 @@ func (d *dispatcher) Dispatch(val protocol.Value) protocol.Value {
 		return d.HandleRPush(val.Array)
 	case "LRANGE":
 		return d.HandleLRange(val.Array)
+	case "LPUSH":
+		return d.HandleLPush(val.Array)
 	default:
 		return protocol.Value{
 			Type: protocol.ErrorType,

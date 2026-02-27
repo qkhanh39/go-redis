@@ -114,3 +114,29 @@ func (s *Store) LRange(key string, start, stop int) ([]string, error) {
 
 	return list[start : stop+1], nil
 }
+
+func (s *Store) LPush(key string, values ...string) (int, error) {
+	entry, ok := s.data[key]
+	if !ok {
+		entry = Entry{
+			Type: ListType,
+			List: []string{},
+		}
+	}
+
+	if entry.Type != ListType {
+		return 0, ErrWrongType
+	}
+
+	newList := make([]string, 0, len(values)+len(entry.List))
+
+	for i := len(values) - 1; i >= 0; i-- {
+		newList = append(newList, values[i])
+	}
+
+	newList = append(newList, entry.List...)
+	entry.List = newList
+
+	s.data[key] = entry
+	return len(entry.List), nil
+}
