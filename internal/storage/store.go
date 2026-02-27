@@ -19,6 +19,7 @@ func NewStore() *Store {
 
 func (s *Store) Set(key, val string, expireAt time.Time) {
 	s.data[key] = Entry{
+		Type:     StringType,
 		StrValue: val,
 		ExpireAt: expireAt,
 	}
@@ -138,5 +139,23 @@ func (s *Store) LPush(key string, values ...string) (int, error) {
 	entry.List = newList
 
 	s.data[key] = entry
+	return len(entry.List), nil
+}
+
+func (s *Store) LLen(key string) (int, error) {
+	entry, ok := s.data[key]
+	if !ok {
+		return 0, nil
+	}
+
+	if !entry.ExpireAt.IsZero() && time.Now().After(entry.ExpireAt) {
+		delete(s.data, key)
+		return 0, nil
+	}
+
+	if entry.Type != ListType {
+		return 0, ErrWrongType
+	}
+
 	return len(entry.List), nil
 }
