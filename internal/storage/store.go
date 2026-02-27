@@ -80,6 +80,26 @@ func (s *Store) LRange(key string, start, stop int) ([]string, error) {
 	list := entry.List
 	length := len(list)
 
+	if length == 0 {
+		return []string{}, nil
+	}
+
+	if start < 0 {
+		start = length + start
+	}
+
+	if stop < 0 {
+		stop = length + stop
+	}
+
+	if start < 0 {
+		start = 0
+	}
+
+	if stop < 0 {
+		stop = 0
+	}
+
 	if start >= length {
 		return []string{}, nil
 	}
