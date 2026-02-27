@@ -33,7 +33,8 @@ func (v Value) Encode() []byte {
 		return []byte("-" + v.Bulk + "\r\n")
 	case NullBulkstringType:
 		return []byte("$-1\r\n")
-
+	case IntegerType:
+		return []byte(fmt.Sprintf(":%d\r\n", v.Int))
 	default:
 		return []byte("-ERR unknown type\r\n")
 	}

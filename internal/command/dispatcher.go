@@ -34,6 +34,8 @@ func (d *dispatcher) Dispatch(val protocol.Value) protocol.Value {
 		return d.HandleSet(val.Array)
 	case "GET":
 		return d.HandleGet(val.Array)
+	case "RPUSH":
+		return d.HandleRPush(val.Array)
 	default:
 		return protocol.Value{
 			Type: protocol.ErrorType,

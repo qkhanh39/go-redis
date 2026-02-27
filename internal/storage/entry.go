@@ -2,7 +2,16 @@ package storage
 
 import "time"
 
+type ValueType int
+
+const (
+	StringType ValueType = iota
+	ListType
+)
+
 type Entry struct {
-	Value    string
+	Type     ValueType
+	StrValue string
+	List     []string
 	ExpireAt time.Time
 }
