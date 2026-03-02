@@ -2,18 +2,26 @@ package storage
 
 import (
 	"errors"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 )
 
 var ErrWrongType = errors.New("wrong type")
 
 type Store struct {
-	data map[string]Entry
+	mu             sync.Mutex
+	data           map[string]Entry
+	blocked        map[string][]chan string
+	blockedStreams map[string][]chan struct{}
 }
 
 func NewStore() *Store {
 	return &Store{
-		data: make(map[string]Entry),
+		data:           make(map[string]Entry),
+		blocked:        make(map[string][]chan string),
+		blockedStreams: make(map[string][]chan struct{}),
 	}
 }
 
@@ -44,6 +52,9 @@ func (s *Store) Get(key string) (string, error) {
 }
 
 func (s *Store) RPush(key string, values ...string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	entry, ok := s.data[key]
 
 	if !ok {
@@ -59,6 +70,20 @@ func (s *Store) RPush(key string, values ...string) int {
 
 	entry.List = append(entry.List, values...)
 	s.data[key] = entry
+
+	waiters := s.blocked[key]
+	if len(waiters) > 0 && len(entry.List) > 0 {
+		ch := waiters[0]
+		s.blocked[key] = waiters[1:]
+
+		val := entry.List[0]
+		entry.List = entry.List[1:]
+		s.data[key] = entry
+
+		go func() {
+			ch <- val
+		}()
+	}
 
 	return len(entry.List)
 }
@@ -117,6 +142,9 @@ func (s *Store) LRange(key string, start, stop int) ([]string, error) {
 }
 
 func (s *Store) LPush(key string, values ...string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	entry, ok := s.data[key]
 	if !ok {
 		entry = Entry{
@@ -139,6 +167,20 @@ func (s *Store) LPush(key string, values ...string) (int, error) {
 	entry.List = newList
 
 	s.data[key] = entry
+
+	waiters := s.blocked[key]
+	if len(waiters) > 0 && len(entry.List) > 0 {
+		ch := waiters[0]
+		s.blocked[key] = waiters[1:]
+
+		val := entry.List[0]
+		entry.List = entry.List[1:]
+		s.data[key] = entry
+
+		go func() {
+			ch <- val
+		}()
+	}
 	return len(entry.List), nil
 }
 
@@ -158,4 +200,436 @@ func (s *Store) LLen(key string) (int, error) {
 	}
 
 	return len(entry.List), nil
+}
+
+func (s *Store) LPop(key string, count int) ([]string, error) {
+	entry, ok := s.data[key]
+	if !ok {
+		return nil, nil
+	}
+
+	if !entry.ExpireAt.IsZero() && time.Now().After(entry.ExpireAt) {
+		delete(s.data, key)
+		return nil, nil
+	}
+
+	if entry.Type != ListType {
+		return nil, ErrWrongType
+	}
+
+	if len(entry.List) == 0 {
+		return nil, nil
+	}
+
+	if count <= 0 {
+		return nil, nil
+	}
+
+	if count > len(entry.List) {
+		count = len(entry.List)
+	}
+
+	removed := entry.List[:count]
+	entry.List = entry.List[count:]
+
+	if len(entry.List) == 0 {
+		delete(s.data, key)
+	} else {
+		s.data[key] = entry
+	}
+
+	return removed, nil
+}
+
+func (s *Store) BLPop(key string, timeout time.Duration) (string, bool, error) {
+	s.mu.Lock()
+
+	entry, ok := s.data[key]
+	if ok && entry.Type != ListType {
+		s.mu.Unlock()
+		return "", false, ErrWrongType
+	}
+
+	if ok && len(entry.List) > 0 {
+		val := entry.List[0]
+		entry.List = entry.List[1:]
+		s.data[key] = entry
+		s.mu.Unlock()
+		return val, true, nil
+	}
+
+	ch := make(chan string, 1)
+	s.blocked[key] = append(s.blocked[key], ch)
+	s.mu.Unlock()
+
+	if timeout == 0 {
+		val := <-ch
+		return val, true, nil
+	}
+
+	select {
+	case val := <-ch:
+		return val, true, nil
+	case <-time.After(timeout):
+		s.removeBlocked(key, ch)
+		return "", false, nil
+	}
+}
+
+func (s *Store) removeBlocked(key string, target chan string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	waiters := s.blocked[key]
+	for i, ch := range waiters {
+		if ch == target {
+			s.blocked[key] = append(waiters[:i], waiters[i+1:]...)
+			break
+		}
+	}
+}
+
+func (s *Store) Type(key string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	entry, ok := s.data[key]
+	if !ok {
+		return "none"
+	}
+
+	if !entry.ExpireAt.IsZero() && time.Now().After(entry.ExpireAt) {
+		delete(s.data, key)
+		return "none"
+	}
+
+	switch entry.Type {
+	case StringType:
+		return "string"
+	case ListType:
+		return "list"
+	case StreamType:
+		return "stream"
+	default:
+		return "none"
+	}
+}
+
+func (s *Store) XAdd(key string, id string, fields []string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	entry, ok := s.data[key]
+	if !ok {
+		entry = Entry{
+			Type:   StreamType,
+			Stream: []StreamEntry{},
+		}
+	}
+
+	if id == "*" {
+		now := time.Now().UnixMilli()
+
+		var ms int64 = now
+		var seq int64 = 0
+
+		if len(entry.Stream) > 0 {
+			lastEntry := entry.Stream[len(entry.Stream)-1]
+			lastID, _ := parseStreamID(lastEntry.ID)
+
+			if ms < lastID.Ms {
+				ms = lastID.Ms
+				seq = lastID.Seq + 1
+			} else if ms == lastID.Ms {
+				seq = lastID.Seq + 1
+			} else {
+				seq = 0
+			}
+		}
+
+		id = strconv.FormatInt(ms, 10) + "-" + strconv.FormatInt(seq, 10)
+	} else if strings.HasSuffix(id, "-*") {
+		msStr := strings.TrimSuffix(id, "-*")
+		ms, err := strconv.ParseInt(msStr, 10, 64)
+		if err != nil || ms < 0 {
+			return "", errors.New("ERR Invalid stream ID format")
+		}
+
+		var seq int64
+
+		if len(entry.Stream) == 0 {
+			if ms == 0 {
+				seq = 1
+			} else {
+				seq = 0
+			}
+		} else {
+			lastEntry := entry.Stream[len(entry.Stream)-1]
+			lastID, _ := parseStreamID(lastEntry.ID)
+
+			if ms < lastID.Ms {
+				return "", errors.New(
+					"ERR The ID specified in XADD is equal or smaller than the target stream top item",
+				)
+			}
+
+			if ms == lastID.Ms {
+				seq = lastID.Seq + 1
+			} else {
+				seq = 0
+			}
+		}
+
+		id = strconv.FormatInt(ms, 10) + "-" + strconv.FormatInt(seq, 10)
+	}
+
+	if entry.Type != StreamType {
+		return "", ErrWrongType
+	}
+
+	newID, err := parseStreamID(id)
+	if err != nil {
+		return "", errors.New("ERR The ID specified in XADD must be greater than 0-0")
+	}
+
+	if len(entry.Stream) > 0 {
+		lastEntry := entry.Stream[len(entry.Stream)-1]
+		lastID, _ := parseStreamID(lastEntry.ID)
+
+		if !newID.GreaterThan(lastID) {
+			return "", errors.New(
+				"ERR The ID specified in XADD is equal or smaller than the target stream top item",
+			)
+		}
+	} else {
+		zero := StreamID{Ms: 0, Seq: 0}
+		if !newID.GreaterThan(zero) {
+			return "", errors.New(
+				"ERR The ID specified in XADD must be greater than 0-0",
+			)
+		}
+	}
+
+	newEntry := StreamEntry{
+		ID:     id,
+		Fields: fields,
+	}
+
+	entry.Stream = append(entry.Stream, newEntry)
+	s.data[key] = entry
+
+	waiters := s.blockedStreams[key]
+	if len(waiters) > 0 {
+		for _, ch := range waiters {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
+		delete(s.blockedStreams, key)
+	}
+
+	return id, nil
+}
+
+func (s *Store) XRange(key, start, end string) ([]StreamEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	entry, ok := s.data[key]
+	if !ok {
+		return []StreamEntry{}, nil
+	}
+
+	if entry.Type != StreamType {
+		return nil, ErrWrongType
+	}
+
+	startID, err := parseRangeID(start, true)
+	if err != nil {
+		return nil, errors.New("ERR Invalid stream ID")
+	}
+
+	endID, err := parseRangeID(end, false)
+	if err != nil {
+		return nil, errors.New("ERR Invalid stream ID")
+	}
+
+	var result []StreamEntry
+
+	for _, e := range entry.Stream {
+		id, _ := parseStreamID(e.ID)
+
+		if !id.GreaterThan(endID) && !startID.GreaterThan(id) {
+			result = append(result, e)
+		}
+	}
+
+	return result, nil
+}
+
+func (s *Store) XRead(key, id string) ([]StreamEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	entry, ok := s.data[key]
+	if !ok {
+		return nil, nil
+	}
+
+	if entry.Type != StreamType {
+		return nil, ErrWrongType
+	}
+
+	startID, err := parseStreamID(id)
+	if err != nil {
+		return nil, errors.New("ERR Invalid stream ID")
+	}
+
+	var result []StreamEntry
+
+	for _, e := range entry.Stream {
+		curID, _ := parseStreamID(e.ID)
+
+		if curID.GreaterThan(startID) {
+			result = append(result, e)
+		}
+	}
+
+	if len(result) == 0 {
+		return nil, nil
+	}
+
+	return result, nil
+}
+
+func (s *Store) XReadBlock(
+	keys []string,
+	ids []string,
+	timeout time.Duration,
+) (map[string][]StreamEntry, error) {
+
+	result := make(map[string][]StreamEntry)
+	ch := make(chan struct{}, 1)
+
+	s.mu.Lock()
+
+	for i := range keys {
+		entry, ok := s.data[keys[i]]
+		if !ok || entry.Type != StreamType {
+			continue
+		}
+
+		idStr := ids[i]
+
+		if idStr == "$" {
+			if len(entry.Stream) == 0 {
+				idStr = "0-0"
+			} else {
+				idStr = entry.Stream[len(entry.Stream)-1].ID
+			}
+		}
+
+		startID, err := parseStreamID(idStr)
+		if err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
+
+		for _, e := range entry.Stream {
+			curID, _ := parseStreamID(e.ID)
+			if curID.GreaterThan(startID) {
+				result[keys[i]] = append(result[keys[i]], e)
+			}
+		}
+	}
+
+	if len(result) > 0 {
+		s.mu.Unlock()
+		return result, nil
+	}
+
+	for _, key := range keys {
+		s.blockedStreams[key] = append(s.blockedStreams[key], ch)
+	}
+
+	s.mu.Unlock()
+
+	if timeout == 0 {
+		<-ch
+	} else {
+		select {
+		case <-ch:
+		case <-time.After(timeout):
+			s.removeMultiBlocked(keys, ch)
+			return nil, nil
+		}
+	}
+
+	s.mu.Lock()
+
+	result = make(map[string][]StreamEntry)
+
+	for i := range keys {
+		entry, ok := s.data[keys[i]]
+		if !ok || entry.Type != StreamType {
+			continue
+		}
+
+		startID, err := parseStreamID(ids[i])
+		if err != nil {
+			return nil, err
+		}
+
+		for _, e := range entry.Stream {
+			curID, _ := parseStreamID(e.ID)
+			if curID.GreaterThan(startID) {
+				result[keys[i]] = append(result[keys[i]], e)
+			}
+		}
+	}
+
+	s.mu.Unlock()
+
+	s.removeMultiBlocked(keys, ch)
+
+	return result, nil
+}
+
+func (s *Store) removeMultiBlocked(keys []string, target chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, key := range keys {
+		waiters := s.blockedStreams[key]
+		for i, ch := range waiters {
+			if ch == target {
+				s.blockedStreams[key] = append(waiters[:i], waiters[i+1:]...)
+				break
+			}
+		}
+	}
+}
+
+func (s *Store) GetLastStreamID(key string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	entry, ok := s.data[key]
+	if !ok || entry.Type != StreamType || len(entry.Stream) == 0 {
+		return "0-0"
+	}
+
+	return entry.Stream[len(entry.Stream)-1].ID
+}
+
+func (s *Store) GetAllKeys() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var keys []string
+	for k := range s.data {
+		keys = append(keys, k)
+	}
+	return keys
 }

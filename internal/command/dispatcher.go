@@ -3,16 +3,21 @@ package command
 import (
 	"strings"
 
+	"github.com/qkhanh39/redis-clone/internal/config"
 	"github.com/qkhanh39/redis-clone/internal/protocol"
 	"github.com/qkhanh39/redis-clone/internal/storage"
 )
 
 type dispatcher struct {
 	store *storage.Store
+	cfg   *config.Config
 }
 
-func NewDispatcher(storage *storage.Store) *dispatcher {
-	return &dispatcher{store: storage}
+func NewDispatcher(storage *storage.Store, cfg *config.Config) *dispatcher {
+	return &dispatcher{
+		store: storage,
+		cfg:   cfg,
+	}
 }
 
 func (d *dispatcher) Dispatch(val protocol.Value) protocol.Value {
@@ -42,6 +47,22 @@ func (d *dispatcher) Dispatch(val protocol.Value) protocol.Value {
 		return d.HandleLPush(val.Array)
 	case "LLEN":
 		return d.HandleLLen(val.Array)
+	case "LPOP":
+		return d.HandleLPop(val.Array)
+	case "BLPOP":
+		return d.HandleBLPop(val.Array)
+	case "TYPE":
+		return d.HandleType(val.Array)
+	case "XADD":
+		return d.HandleXAdd(val.Array)
+	case "XRANGE":
+		return d.HandleXRange(val.Array)
+	case "XREAD":
+		return d.HandleXRead(val.Array)
+	case "CONFIG":
+		return d.HandleConfig(val.Array)
+	case "KEYS":
+		return d.HandleKeys(val.Array)
 	default:
 		return protocol.Value{
 			Type: protocol.ErrorType,
