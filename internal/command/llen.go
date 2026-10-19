@@ -17,10 +17,7 @@ func (d *dispatcher) HandleLLen(args []protocol.Value) protocol.Value {
 
 	length, err := d.store.LLen(key)
 	if err == storage.ErrWrongType {
-		return protocol.Value{
-			Type: protocol.ErrorType,
-			Bulk: "WRONGTYPE Operation against a key holding the wrong kind of value",
-		}
+		return wrongType()
 	}
 
 	return protocol.Value{

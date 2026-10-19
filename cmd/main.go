@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
 
 	"github.com/qkhanh39/redis-clone/internal/config"
@@ -11,6 +12,8 @@ import (
 func main() {
 	dir := flag.String("dir", "/tmp", "RDB directory")
 	dbfilename := flag.String("dbfilename", "dump.rdb", "RDB file name")
+	addr := flag.String("addr", "localhost", "bind address")
+	port := flag.Int("port", 6379, "bind port")
 	flag.Parse()
 
 	cfg := config.Config{
@@ -18,7 +21,7 @@ func main() {
 		DBFilename: *dbfilename,
 	}
 
-	s := server.New("localhost:6380", &cfg)
+	s := server.New(fmt.Sprintf("%s:%d", *addr, *port), &cfg)
 
 	if err := s.Start(); err != nil {
 		log.Fatal(err)

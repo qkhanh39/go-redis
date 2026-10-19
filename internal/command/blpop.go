@@ -30,10 +30,7 @@ func (d *dispatcher) HandleBLPop(args []protocol.Value) protocol.Value {
 
 	val, ok, err := d.store.BLPop(key, timeout)
 	if err == storage.ErrWrongType {
-		return protocol.Value{
-			Type: protocol.ErrorType,
-			Bulk: "WRONGTYPE Operation against a key holding the wrong kind of value",
-		}
+		return wrongType()
 	}
 
 	if !ok {

@@ -34,6 +34,16 @@ type StreamEntry struct {
 	Fields []string
 }
 
+// EntrySnapshot is a copy of an entry that can be safely iterated outside the
+// store lock (used by the RDB writer).
+type EntrySnapshot struct {
+	Key      string
+	Type     ValueType
+	StrValue string
+	List     []string
+	ExpireAt time.Time
+}
+
 func parseStreamID(id string) (StreamID, error) {
 	parts := strings.Split(id, "-")
 	if len(parts) != 2 {

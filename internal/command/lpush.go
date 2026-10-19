@@ -23,10 +23,7 @@ func (d *dispatcher) HandleLPush(args []protocol.Value) protocol.Value {
 	length, err := d.store.LPush(key, values...)
 
 	if err == storage.ErrWrongType {
-		return protocol.Value{
-			Type: protocol.ErrorType,
-			Bulk: "WRONGTYPE Operation against a key holding the wrong kind of value",
-		}
+		return wrongType()
 	}
 
 	return protocol.Value{

@@ -31,10 +31,7 @@ func (d *dispatcher) HandleLPop(args []protocol.Value) protocol.Value {
 
 	values, err := d.store.LPop(key, count)
 	if err == storage.ErrWrongType {
-		return protocol.Value{
-			Type: protocol.ErrorType,
-			Bulk: "WRONGTYPE Operation against a key holding the wrong kind of value",
-		}
+		return wrongType()
 	}
 
 	if values == nil {

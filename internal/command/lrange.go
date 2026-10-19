@@ -30,10 +30,7 @@ func (d *dispatcher) HandleLRange(args []protocol.Value) protocol.Value {
 	values, err := d.store.LRange(key, start, stop)
 
 	if err == storage.ErrWrongType {
-		return protocol.Value{
-			Type: protocol.ErrorType,
-			Bulk: "WRONGTYPE Operation against a key holding the wrong kind of value",
-		}
+		return wrongType()
 	}
 
 	respArray := make([]protocol.Value, 0, len(values))

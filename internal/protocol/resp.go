@@ -1,6 +1,9 @@
 package protocol
 
-import "fmt"
+import (
+	"bytes"
+	"strconv"
+)
 
 type ValueType int
 
@@ -21,30 +24,45 @@ type Value struct {
 	Int   int
 }
 
+// Encode serializes the value to RESP bytes.
 func (v Value) Encode() []byte {
+	var buf bytes.Buffer
+	encodeValue(&buf, v)
+	return buf.Bytes()
+}
+
+func encodeValue(buf *bytes.Buffer, v Value) {
 	switch v.Type {
-
 	case SimpleStringType:
-		return []byte("+" + v.Bulk + "\r\n")
-
+		buf.WriteByte('+')
+		buf.WriteString(v.Bulk)
+		buf.WriteString("\r\n")
 	case BulkStringType:
-		return []byte(fmt.Sprintf("$%d\r\n%s\r\n", len(v.Bulk), v.Bulk))
-
+		buf.WriteByte('$')
+		buf.WriteString(strconv.Itoa(len(v.Bulk)))
+		buf.WriteString("\r\n")
+		buf.WriteString(v.Bulk)
+		buf.WriteString("\r\n")
 	case ErrorType:
-		return []byte("-" + v.Bulk + "\r\n")
+		buf.WriteByte('-')
+		buf.WriteString(v.Bulk)
+		buf.WriteString("\r\n")
 	case NullBulkstringType:
-		return []byte("$-1\r\n")
+		buf.WriteString("$-1\r\n")
 	case IntegerType:
-		return []byte(fmt.Sprintf(":%d\r\n", v.Int))
+		buf.WriteByte(':')
+		buf.WriteString(strconv.Itoa(v.Int))
+		buf.WriteString("\r\n")
 	case ArrayType:
-		result := fmt.Sprintf("*%d\r\n", len(v.Array))
+		buf.WriteByte('*')
+		buf.WriteString(strconv.Itoa(len(v.Array)))
+		buf.WriteString("\r\n")
 		for _, elem := range v.Array {
-			result += string(elem.Encode())
+			encodeValue(buf, elem)
 		}
-		return []byte(result)
 	case NullArrayType:
-		return []byte("*-1\r\n")
+		buf.WriteString("*-1\r\n")
 	default:
-		return []byte("-ERR unknown type\r\n")
+		buf.WriteString("-ERR unknown type\r\n")
 	}
 }

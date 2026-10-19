@@ -19,10 +19,7 @@ func (d *dispatcher) HandleXRange(args []protocol.Value) protocol.Value {
 
 	entries, err := d.store.XRange(key, start, end)
 	if err == storage.ErrWrongType {
-		return protocol.Value{
-			Type: protocol.ErrorType,
-			Bulk: "WRONGTYPE Operation against a key holding the wrong kind of value",
-		}
+		return wrongType()
 	}
 	if err != nil {
 		return protocol.Value{

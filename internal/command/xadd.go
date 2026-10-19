@@ -24,10 +24,7 @@ func (d *dispatcher) HandleXAdd(args []protocol.Value) protocol.Value {
 
 	returnedID, err := d.store.XAdd(key, id, fields)
 	if err == storage.ErrWrongType {
-		return protocol.Value{
-			Type: protocol.ErrorType,
-			Bulk: "WRONGTYPE Operation against a key holding the wrong kind of value",
-		}
+		return wrongType()
 	}
 
 	if err != nil {

@@ -78,10 +78,7 @@ func (d *dispatcher) HandleXRead(args []protocol.Value) protocol.Value {
 	for i := 0; i < n; i++ {
 		entries, err := d.store.XRead(keys[i], ids[i])
 		if err == storage.ErrWrongType {
-			return protocol.Value{
-				Type: protocol.ErrorType,
-				Bulk: "WRONGTYPE Operation against a key holding the wrong kind of value",
-			}
+			return wrongType()
 		}
 		if err != nil {
 			return protocol.Value{

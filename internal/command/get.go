@@ -17,10 +17,7 @@ func (d *dispatcher) HandleGet(args []protocol.Value) protocol.Value {
 
 	val, err := d.store.Get(key)
 	if err == storage.ErrWrongType {
-		return protocol.Value{
-			Type: protocol.ErrorType,
-			Bulk: "WRONGTYPE operation against a key holding the wrong kind of value",
-		}
+		return wrongType()
 	}
 
 	if val == "" {

@@ -63,6 +63,26 @@ func (d *dispatcher) Dispatch(val protocol.Value) protocol.Value {
 		return d.HandleConfig(val.Array)
 	case "KEYS":
 		return d.HandleKeys(val.Array)
+	case "SAVE":
+		return d.HandleSave(val.Array)
+	case "BGSAVE":
+		return d.HandleBgsave(val.Array)
+	case "DEL":
+		return d.HandleDel(val.Array)
+	case "EXISTS":
+		return d.HandleExists(val.Array)
+	case "EXPIRE":
+		return d.HandleExpire(val.Array)
+	case "TTL":
+		return d.HandleTTL(val.Array)
+	case "INCR":
+		return d.HandleIncr(val.Array)
+	case "DECR":
+		return d.HandleDecr(val.Array)
+	case "APPEND":
+		return d.HandleAppend(val.Array)
+	case "STRLEN":
+		return d.HandleStrlen(val.Array)
 	default:
 		return protocol.Value{
 			Type: protocol.ErrorType,
